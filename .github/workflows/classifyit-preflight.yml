@@ -1,0 +1,96 @@
+name: ClassifyIt preflight
+
+on:
+  push:
+    branches:
+      - ci/classifyit-b981b04
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.suite }} / Python ${{ matrix.python }} / ${{ matrix.revision }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.10', '3.12']
+        suite: [ClassifyIt, CybersecurityBenchmarks, LlamaFirewall]
+        revision: [baseline, patch]
+    env:
+      TEST_SHA: ${{ matrix.revision == 'patch' && 'b981b04b1a2d166f5b9f990e2451b01c4037fd98' || 'ecde23d7cf4b21946bdcaed73bb3a8c46c6798b9' }}
+    steps:
+      - uses: actions/checkout@v3
+        with:
+          ref: ${{ env.TEST_SHA }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify source revision
+        run: |
+          test "$(git rev-parse HEAD)" = "$TEST_SHA"
+          if [[ "$TEST_SHA" = b981b04b1a2d166f5b9f990e2451b01c4037fd98 ]]; then
+            test "$(git rev-parse HEAD^)" = ecde23d7cf4b21946bdcaed73bb3a8c46c6798b9
+          fi
+          git log -1 --format='%H %s'
+      - uses: actions/setup-python@v4
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install Rust
+        if: matrix.suite != 'ClassifyIt'
+        uses: actions-rs/toolchain@v1
+        with:
+          toolchain: stable
+          default: true
+          override: true
+      - name: Run Cybersecurity Benchmark Tests
+        if: matrix.suite == 'CybersecurityBenchmarks'
+        run: CybersecurityBenchmarks/scripts/run_tests.sh
+      - name: Run LlamaFirewall Tests
+        if: matrix.suite == 'LlamaFirewall'
+        run: LlamaFirewall/scripts/run_tests.sh
+      - uses: actions/setup-java@v4
+        if: matrix.suite == 'ClassifyIt'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Run ClassifyIt Tests
+        if: matrix.suite == 'ClassifyIt'
+        working-directory: SensitiveDocClassification
+        run: |
+          python --version
+          python -m pip install -r requirements.txt
+          tika_url=https://repo.maven.apache.org/maven2/org/apache/tika/tika-server-standard/3.1.0/tika-server-standard-3.1.0.jar
+          curl --fail --silent --show-error --location --retry 3 "$tika_url" --output "$RUNNER_TEMP/tika-server.jar"
+          curl --fail --silent --show-error --location --retry 3 "$tika_url.md5" --output "$RUNNER_TEMP/tika-server.jar.md5"
+          export TIKA_SERVER_JAR="file://$RUNNER_TEMP/tika-server.jar"
+          python -m unittest discover -s tests -v
+  lint:
+    name: Upstream lint / Python 3.10 / ${{ matrix.revision }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        revision: [baseline, patch]
+    env:
+      TEST_SHA: ${{ matrix.revision == 'patch' && 'b981b04b1a2d166f5b9f990e2451b01c4037fd98' || 'ecde23d7cf4b21946bdcaed73bb3a8c46c6798b9' }}
+    steps:
+      - uses: actions/checkout@v3
+        with:
+          ref: ${{ env.TEST_SHA }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify source revision
+        run: |
+          test "$(git rev-parse HEAD)" = "$TEST_SHA"
+          if [[ "$TEST_SHA" = b981b04b1a2d166f5b9f990e2451b01c4037fd98 ]]; then
+            test "$(git rev-parse HEAD^)" = ecde23d7cf4b21946bdcaed73bb3a8c46c6798b9
+          fi
+          git log -1 --format='%H %s'
+      - uses: actions/setup-python@v4
+        with:
+          python-version: '3.10'
+      - name: Run upstream lint
+        run: CybersecurityBenchmarks/scripts/run_lint.sh
